@@ -1,0 +1,150 @@
+name: Images
+
+# Builds the guest kernel and the Ubuntu 24.04 and 26.04 images, boots each in
+# a Firecracker microVM to run its smoke test, and pushes them to GHCR as OCI
+# artifacts (not on pull requests):
+#   ghcr.io/<owner>/<repo>/ubuntu-<version>:<YYYYMMDD.run> and :latest
+
+on:
+  pull_request:
+    paths:
+      - "images/**"
+      - "build.sh"
+      - "run.sh"
+      - "versions.env"
+      - ".github/workflows/images.yml"
+  push:
+    branches: [main]
+    paths:
+      - "images/**"
+      - "build.sh"
+      - "run.sh"
+      - "versions.env"
+      - ".github/workflows/images.yml"
+  schedule:
+    # Weekly, for security updates and new runner versions.
+    - cron: "41 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      push:
+        description: Push the images to GHCR
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Large outputs go to the runner's bigger /mnt disk.
+  OUTPUT: /mnt/output
+
+jobs:
+  runner-version:
+    name: Runner version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # A stale runner only fails the weekly build; other runs show it as a warning.
+    continue-on-error: ${{ github.event_name != 'schedule' }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: images/ubuntu/check-runner-version.sh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  kernel:
+    name: Kernel
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Prepare the output directory
+        run: sudo install -d -o "$(id -u)" -g "$(id -g)" "$OUTPUT"
+      - name: Cache the kernel
+        id: cache
+        uses: actions/cache@v5
+        with:
+          path: ${{ env.OUTPUT }}/kernel
+          key: kernel-${{ hashFiles('versions.env', 'images/kernel/**') }}
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: ./build.sh kernel
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kernel
+          path: ${{ env.OUTPUT }}/kernel
+          retention-days: 7
+
+  image:
+    name: Ubuntu ${{ matrix.ubuntu }}
+    needs: kernel
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        ubuntu: ["24.04", "26.04"]
+    permissions:
+      contents: read
+      packages: write
+    env:
+      UBUNTU: ${{ matrix.ubuntu }}
+      PUSH: ${{ github.event_name == 'push' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.push) }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Make room
+        # The image, its tarball and the ext4 file need about 25 GB.
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo install -d -o "$(id -u)" -g "$(id -g)" "$OUTPUT"
+          df -h / /mnt
+      - uses: actions/download-artifact@v8
+        with:
+          name: kernel
+          path: ${{ env.OUTPUT }}/kernel
+      - name: Version
+        run: echo "IMAGE_VERSION=$(date -u +%Y%m%d).$GITHUB_RUN_NUMBER" >>"$GITHUB_ENV"
+      - name: Build the root file system
+        run: ./build.sh rootfs "$UBUNTU"
+      - name: Package
+        run: ./build.sh package "$UBUNTU"
+      - name: Install run.sh's dependencies
+        run: command -v nft >/dev/null || sudo apt-get install -y -q --no-install-recommends nftables
+      - name: Smoke test in a microVM
+        # Downloads firecracker, then boots the image with run.sh; the
+        # console streams to the log.
+        run: |
+          ./build.sh smoke "$UBUNTU" \
+            --work-dir /mnt \
+            --vcpus 2 --memory-mib 4096 --disk-gib 20
+      - uses: oras-project/setup-oras@v2
+        if: env.PUSH == 'true'
+      - name: Push to GHCR
+        if: env.PUSH == 'true'
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          repository="ghcr.io/${GITHUB_REPOSITORY,,}/ubuntu-$UBUNTU"
+          oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$REGISTRY_TOKEN"
+          ./build.sh push "$UBUNTU" "$repository" "$IMAGE_VERSION" latest
+      - name: Summary
+        if: always()
+        run: |
+          dir="$OUTPUT/ubuntu-$UBUNTU"
+          [[ -f $dir/image.json ]] || exit 0
+          {
+            echo "### Ubuntu $UBUNTU image $IMAGE_VERSION"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            jq -r '"| Kernel | \(.kernel_version) |", "| Runner | \(.tools["actions-runner"]) |", "| Docker | \(.tools.docker) |"' "$dir/image.json"
+            for f in vmlinux.zst rootfs.ext4.zst; do
+              [[ -f $dir/$f ]] && echo "| $f | $(du -h "$dir/$f" | cut -f1) |"
+            done
+            if [[ -f $dir/push.json ]]; then
+              echo "| Pushed | \`$(jq -r .reference "$dir/push.json")\` |"
+            fi
+          } >>"$GITHUB_STEP_SUMMARY"

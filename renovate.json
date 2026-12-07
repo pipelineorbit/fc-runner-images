@@ -1,0 +1,24 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Versions pinned below a `# renovate:` comment",
+      "managerFilePatterns": [
+        "/^versions\\.env$/",
+        "/^images/ubuntu/versions\\.env$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: registryUrl=(?<registryUrl>\\S+))?(?: extractVersion=(?<extractVersion>\\S+))?\\s*\\n\\s*[A-Za-z0-9_-]+(?:=|:\\s*)\"?(?<currentValue>[^\"\\s]+)\"?"
+      ]
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Docker Engine and its plugins in one PR",
+      "matchDepNames": ["docker-ce", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"],
+      "groupName": "Docker"
+    }
+  ]
+}

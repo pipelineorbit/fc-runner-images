@@ -1,0 +1,23 @@
+# Runs one job with the just-in-time config from the microVM's metadata (or the
+# smoke test), then reboots the guest, which ends the microVM. Installed by
+# provision/60-fc-runner.sh.
+[Unit]
+Description=GitHub Actions runner for this microVM
+After=network-online.target docker.service
+Wants=network-online.target
+# Whatever the outcome, the microVM is done: the kernel runs with reboot=k, so
+# a reboot makes Firecracker exit, and the host deletes the microVM.
+SuccessAction=reboot-force
+FailureAction=reboot-force
+
+[Service]
+Type=exec
+ExecStart=/usr/local/libexec/fc-image/fc-runner
+# ImageOS, ImageVersion, RUNNER_TOOL_CACHE, AGENT_TOOLSDIRECTORY and PATH.
+EnvironmentFile=/etc/environment
+# fc-runner also copies its output to the console, the host's log of the microVM.
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
