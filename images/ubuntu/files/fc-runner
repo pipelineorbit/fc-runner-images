@@ -6,6 +6,8 @@
 # README.md) puts the metadata in Firecracker's MMDS:
 #   {"runner": {"jitconfig": "<encoded JIT config>"}}  run one job
 #   {"smoke": true}                                     run the smoke test
+# Once the runner is listening for jobs, this prints "fc-runner: listening" on
+# the console, so the host can tell without depending on the runner's wording.
 #
 # When this exits, fc-runner.service reboots the guest, and because the kernel
 # runs with reboot=k, the microVM ends.
@@ -19,6 +21,19 @@ mmds=169.254.169.254
 # writer.
 console() { tee -a /dev/console; }
 log() { echo "fc-runner: $*" | console; }
+
+# Copies the runner's output, adding "fc-runner: listening" after the first
+# line in which the runner says it's listening for jobs.
+mark_listening() {
+  local line listening=false
+  while IFS= read -r line || [[ -n $line ]]; do
+    printf '%s\n' "$line"
+    if [[ $listening == false && $line == *"Listening for Jobs"* ]]; then
+      listening=true
+      echo "fc-runner: listening"
+    fi
+  done
+}
 
 # The host names the guest through the kernel's ip= argument; make the name
 # resolvable, as sudo expects.
@@ -47,16 +62,17 @@ jitconfig=$(jq -r '.runner.jitconfig // empty' <<<"$metadata")
 if [[ -n $jitconfig ]]; then
   unset metadata
   # Jobs (and their containers) can't reach the metadata service from here
-  # on, so they can't read the JIT config. A host that can (fc-scaleset) also
-  # clears it once the job has started, in case a job with sudo removes this route.
+  # on, so they can't read the JIT config there. A host that can (fc-scaleset)
+  # also clears it, in case a job with sudo removes this route.
   ip route replace prohibit "$mmds/32"
   log "starting the runner"
   # Passed in the environment, like `./run.sh --jitconfig <value>` but out of
-  # `ps` output, which a job could print to its log. The runner removes it
-  # from its environment before running jobs.
+  # `ps` output, which a job could print to its log. The runner keeps it out
+  # of its jobs' environment, though a job can still read it from
+  # /proc/<pid>/environ of these processes; it only identifies this runner.
   status=0
   cd /home/runner/actions-runner
-  ACTIONS_RUNNER_INPUT_JITCONFIG=$jitconfig runuser -u runner -- ./run.sh 2>&1 | console || status=$?
+  ACTIONS_RUNNER_INPUT_JITCONFIG=$jitconfig runuser -u runner -- ./run.sh 2>&1 | mark_listening | console || status=$?
   log "the runner exited with status $status"
   exit "$status"
 fi

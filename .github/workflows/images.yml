@@ -55,6 +55,16 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
+  fc-runner:
+    name: fc-runner
+    # The guest's entry point without a microVM: its console lines, in a
+    # throwaway container.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker run --rm --privileged -v "$PWD:/src:ro" ubuntu:24.04 /src/images/ubuntu/tests/fc-runner-test.sh
+
   kernel:
     name: Kernel
     runs-on: ubuntu-latest
@@ -80,7 +90,9 @@ jobs:
 
   image:
     name: Ubuntu ${{ matrix.ubuntu }}
-    needs: kernel
+    # fc-runner's job path has no other test before an image is published: the
+    # smoke test in a microVM takes the smoke path.
+    needs: [kernel, fc-runner]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:

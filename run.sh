@@ -32,7 +32,8 @@
 # Needs an x86_64 Linux host with /dev/kvm, root, and iproute2, nftables, jq and
 # e2fsprogs. The guest reaches the internet through NAT out of the default
 # route's interface; it can't reach the host, private or link-local ranges, or
-# port 25. The console streams to standard output.
+# port 25, or send from any address but its own. The console streams to
+# standard output.
 #
 # This runs Firecracker directly, without jailer. It's for building and testing
 # images and for trying them out; fc-scaleset is what runs them in production.
@@ -209,6 +210,7 @@ table inet $nft_table {
   chain forward {
     type filter hook forward priority filter - 1; policy accept;
     iifname "$tap" meta nfproto ipv6 drop
+    iifname "$tap" ip saddr != $guest_ip drop
     iifname "$tap" oifname != "$uplink" drop
     iifname "$tap" ip daddr @blocked drop
     iifname "$tap" tcp dport 25 drop
