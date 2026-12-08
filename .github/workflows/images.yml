@@ -121,6 +121,10 @@ jobs:
         run: echo "IMAGE_VERSION=$(date -u +%Y%m%d).$GITHUB_RUN_NUMBER" >>"$GITHUB_ENV"
       - name: Build the root file system
         run: ./build.sh rootfs "$UBUNTU"
+        env:
+          # Authenticates the build's GitHub API calls (the runner release's
+          # digest); unauthenticated ones are rate-limited per address.
+          GITHUB_TOKEN: ${{ github.token }}
       - name: Package
         run: ./build.sh package "$UBUNTU"
       - name: Install run.sh's dependencies
