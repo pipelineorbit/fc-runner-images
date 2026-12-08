@@ -71,17 +71,24 @@ ubuntu_dir() {
 }
 
 fetch_firecracker() {
-  local out=$OUTPUT/firecracker tag=v$FIRECRACKER_VERSION tmp
+  local out=$OUTPUT/firecracker tag=v$FIRECRACKER_VERSION tmp sum
   if [[ -x $out/firecracker ]] && "$out/firecracker" --version | grep -qF "Firecracker $tag"; then
     return
   fi
+  [[ ${FIRECRACKER_SHA256:-} =~ ^[0-9a-f]{64}$ ]] ||
+    die "FIRECRACKER_SHA256 in versions.env must be the release tarball's SHA-256, in lowercase hex"
   log "downloading firecracker $FIRECRACKER_VERSION into $out"
   local tarball=firecracker-$tag-x86_64.tgz
   local release=https://github.com/firecracker-microvm/firecracker/releases/download/$tag
   tmp=$(mktemp -d)
   curl -fsSL --retry 5 -o "$tmp/$tarball" "$release/$tarball"
-  curl -fsSL --retry 5 -o "$tmp/$tarball.sha256.txt" "$release/$tarball.sha256.txt"
-  (cd "$tmp" && sha256sum -c --quiet "$tarball.sha256.txt") || die "checksum of $tarball does not match"
+  # Checked against the hash pinned in versions.env, so a release file replaced
+  # after the pin was reviewed doesn't get run.
+  sum=$(sha256sum "$tmp/$tarball" | cut -d ' ' -f 1)
+  if [[ $sum != "$FIRECRACKER_SHA256" ]]; then
+    rm -rf "$tmp"
+    die "$tarball has SHA-256 $sum, but versions.env pins $FIRECRACKER_SHA256 (after a version bump, set FIRECRACKER_SHA256 to the new release's hash)"
+  fi
   tar -xzf "$tmp/$tarball" -C "$tmp"
   mkdir -p "$out"
   install -m 0755 "$tmp/release-$tag-x86_64/firecracker-$tag-x86_64" "$out/firecracker"
