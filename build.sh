@@ -109,7 +109,11 @@ build_rootfs() {
   dir=$(ubuntu_dir "$version")
   mkdir -p "$dir"
   log "building the Ubuntu $version root file system, image version $IMAGE_VERSION"
+  # GITHUB_TOKEN, if set, authenticates the build's GitHub API calls.
+  local secret=()
+  [[ -z ${GITHUB_TOKEN:-} ]] || secret=(--secret "id=github_token,env=GITHUB_TOKEN")
   DOCKER_BUILDKIT=1 docker build \
+    ${secret[@]+"${secret[@]}"} \
     --platform linux/amd64 \
     --build-arg "UBUNTU_VERSION=$version" \
     --build-arg "IMAGE_VERSION=$IMAGE_VERSION" \
