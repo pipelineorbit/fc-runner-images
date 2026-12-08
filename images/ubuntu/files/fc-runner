@@ -5,6 +5,7 @@
 # The host (fc-scaleset, run.sh, or anything that follows the boot contract in
 # README.md) puts the metadata in Firecracker's MMDS:
 #   {"runner": {"jitconfig": "<encoded JIT config>"}}  run one job
+#   {"runner": {..., "caCerts": "<PEM>"}}               trusting these CAs too
 #   {"smoke": true}                                     run the smoke test
 # Once the runner is listening for jobs, this prints "fc-runner: listening" on
 # the console, so the host can tell without depending on the runner's wording.
@@ -60,6 +61,24 @@ done
 
 jitconfig=$(jq -r '.runner.jitconfig // empty' <<<"$metadata")
 if [[ -n $jitconfig ]]; then
+  # A GitHub with a certificate from a private CA, as a GitHub Enterprise
+  # Server may have: trusted in the system's store, which the runner uses,
+  # and in NODE_EXTRA_CA_CERTS, since JavaScript actions run on Node.js,
+  # which ignores that store.
+  ca_certs=$(jq -r '.runner.caCerts // empty' <<<"$metadata")
+  runner_env=()
+  if [[ -n $ca_certs ]]; then
+    if ((${#ca_certs} > 16384)) || [[ $ca_certs != "-----BEGIN CERTIFICATE-----"* ]] ||
+      ! openssl crl2pkcs7 -nocrl -certfile /dev/stdin >/dev/null 2>&1 <<<"$ca_certs"; then
+      log "runner.caCerts isn't PEM certificates of at most 16 KiB"
+      exit 1
+    fi
+    ca_file=/usr/local/share/ca-certificates/fc-scaleset.crt
+    printf '%s\n' "$ca_certs" >"$ca_file"
+    update-ca-certificates >/dev/null 2>&1
+    runner_env+=("NODE_EXTRA_CA_CERTS=$ca_file")
+    log "trusting the CA certificates in the metadata"
+  fi
   unset metadata
   # Jobs (and their containers) can't reach the metadata service from here
   # on, so they can't read the JIT config there. A host that can (fc-scaleset)
@@ -72,7 +91,7 @@ if [[ -n $jitconfig ]]; then
   # /proc/<pid>/environ of these processes; it only identifies this runner.
   status=0
   cd /home/runner/actions-runner
-  ACTIONS_RUNNER_INPUT_JITCONFIG=$jitconfig runuser -u runner -- ./run.sh 2>&1 | mark_listening | console || status=$?
+  ACTIONS_RUNNER_INPUT_JITCONFIG=$jitconfig runuser -u runner -- env ${runner_env[@]+"${runner_env[@]}"} ./run.sh 2>&1 | mark_listening | console || status=$?
   log "the runner exited with status $status"
   exit "$status"
 fi

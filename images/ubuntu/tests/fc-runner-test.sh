@@ -18,7 +18,7 @@ fc_runner=$(realpath "${1:-$(dirname "$0")/../files/fc-runner}")
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends curl jq python3 iproute2 >/dev/null
+apt-get install -y -qq --no-install-recommends curl jq python3 iproute2 ca-certificates openssl >/dev/null
 
 # What fc-runner uses in the guest: the runner user and the runner, the smoke
 # test, the console and the metadata service. The fake runner notes how it was
@@ -30,6 +30,7 @@ cat >/home/runner/actions-runner/run.sh <<'EOF'
 {
   echo "jitconfig=${ACTIONS_RUNNER_INPUT_JITCONFIG:-}"
   echo "user=$(id -un)"
+  echo "node_ca=${NODE_EXTRA_CA_CERTS:-}"
   echo "metadata=$(cat /tmp/mmds.json)"
 } >/tmp/runner.started
 echo "√ Connected to GitHub"
@@ -121,7 +122,24 @@ check "\"listening\" follows the runner's first \"Listening for Jobs\"" "fc-runn
   "$(awk 'found { print; exit } /Listening for Jobs/ { found = 1 }' /dev/console)"
 check "a last line without a newline stays a line of its own" yes \
   "$(grep -qx 'a last line without a newline' /dev/console && echo yes || echo no)"
-check "the runner gets the JIT config, as the runner user" 'jitconfig=abc user=runner metadata={"runner": {"jitconfig": "abc"}}' "$started"
+check "the runner gets the JIT config, as the runner user" 'jitconfig=abc user=runner node_ca= metadata={"runner": {"jitconfig": "abc"}}' "$started"
+
+echo "-- a job for a GitHub with a private CA"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout /dev/null \
+  -subj /CN=fc-runner-test-ca -days 1 2>/dev/null >/tmp/ca.pem
+metadata=$(jq -cn --rawfile ca /tmp/ca.pem '{runner: {jitconfig: "abc", caCerts: $ca}}')
+run_case "$metadata" listen
+check "exits with the runner's status" 0 "$status"
+check "console lines" "trusting the CA certificates in the metadata|starting the runner|listening|the runner exited with status 0" "$lines"
+check "the CA is in the system's store" yes \
+  "$(grep -qF "$(sed -n 2p /tmp/ca.pem)" /etc/ssl/certs/ca-certificates.crt && echo yes || echo no)"
+check "the runner gets NODE_EXTRA_CA_CERTS" "node_ca=/usr/local/share/ca-certificates/fc-scaleset.crt" \
+  "$(grep -o 'node_ca=[^ ]*' /tmp/runner.started)"
+
+echo "-- caCerts that aren't certificates"
+run_case '{"runner": {"jitconfig": "abc", "caCerts": "-----BEGIN CERTIFICATE-----\nnot base64\n-----END CERTIFICATE-----"}}' listen
+check "exits without starting the runner" "1 never" "$status $started"
+check "console lines" "runner.caCerts isn't PEM certificates of at most 16 KiB" "$lines"
 
 echo "-- a job whose runner fails"
 run_case '{"runner": {"jitconfig": "abc"}}' fail
