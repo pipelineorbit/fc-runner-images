@@ -136,10 +136,26 @@ check "the CA is in the system's store" yes \
 check "the runner gets NODE_EXTRA_CA_CERTS" "node_ca=/usr/local/share/ca-certificates/fc-scaleset.crt" \
   "$(grep -o 'node_ca=[^ ]*' /tmp/runner.started)"
 
-echo "-- caCerts that aren't certificates"
-run_case '{"runner": {"jitconfig": "abc", "caCerts": "-----BEGIN CERTIFICATE-----\nnot base64\n-----END CERTIFICATE-----"}}' listen
-check "exits without starting the runner" "1 never" "$status $started"
-check "console lines" "runner.caCerts isn't PEM certificates of at most 16 KiB" "$lines"
+echo "-- two CA certificates"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout /tmp/key.pem \
+  -subj /CN=fc-runner-test-ca-2 -days 1 2>/dev/null >/tmp/ca2.pem
+metadata=$(jq -cn --rawfile a /tmp/ca.pem --rawfile b /tmp/ca2.pem '{runner: {jitconfig: "abc", caCerts: ($a + "\n" + $b)}}')
+run_case "$metadata" listen
+check "exits with the runner's status" 0 "$status"
+
+# Each of these must stop fc-runner before the runner starts.
+bad_ca() { # description caCerts
+  run_case "$(jq -cn --arg ca "$2" '{runner: {jitconfig: "abc", caCerts: $ca}}')" listen
+  check "$1: exits without starting the runner" "1 never" "$status $started"
+  check "$1: console lines" "runner.caCerts isn't PEM certificates of at most 16 KiB" "$lines"
+}
+echo "-- caCerts that aren't only certificates"
+bad_ca "a block that isn't base64" $'-----BEGIN CERTIFICATE-----\nnot base64\n-----END CERTIFICATE-----'
+bad_ca "a malformed header" "$(sed 's/BEGIN CERTIFICATE/BEGIN CERTIFICATES/' /tmp/ca.pem)"
+bad_ca "a certificate and its private key" "$(cat /tmp/ca2.pem /tmp/key.pem)"
+bad_ca "text before a certificate" "$(printf 'note\n'; cat /tmp/ca.pem)"
+bad_ca "a block that doesn't parse" $'-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----'
+bad_ca "an unfinished block" "$(head -n 3 /tmp/ca.pem)"
 
 echo "-- a job whose runner fails"
 run_case '{"runner": {"jitconfig": "abc"}}' fail
