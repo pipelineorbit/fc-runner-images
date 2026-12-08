@@ -90,7 +90,9 @@ jobs:
 
   image:
     name: Ubuntu ${{ matrix.ubuntu }}
-    needs: kernel
+    # fc-runner's job path has no other test before an image is published: the
+    # smoke test in a microVM takes the smoke path.
+    needs: [kernel, fc-runner]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
