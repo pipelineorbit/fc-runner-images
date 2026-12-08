@@ -139,16 +139,17 @@ change it only together with them.
   registries), normally through NAT on the host.
 - **Metadata**: MMDS version 2 on `eth0`, holding a JSON object, at boot:
   - `{"runner": {"jitconfig": "<encoded JIT config>"}}` runs one job with
-    that config. The guest blocks the metadata address before the job starts;
-    a host that can should also replace the metadata once the job has
-    started.
+    that config. The guest blocks the metadata address before the runner
+    starts; a host that can should also replace the metadata (with `{}`)
+    once the runner is listening, since a job with sudo can lift the block.
   - `{"smoke": true}` runs the smoke test instead.
 - **Entropy**: a virtio-rng device, so the guest doesn't wait for entropy at
   boot.
 - **Console**: the serial console (Firecracker's standard output) carries
-  `fc-runner`'s output, journal warnings and these result lines:
-  - `fc-runner: smoke test PASS` or `fc-runner: smoke test FAIL`
+  `fc-runner`'s output, journal warnings and these lines:
+  - `fc-runner: listening`, once the runner is listening for jobs
   - `fc-runner: the runner exited with status <n>`
+  - `fc-runner: smoke test PASS` or `fc-runner: smoke test FAIL`
 - **Size**: the smoke test passes with 2 vCPUs, 4 GiB of memory and a 20 GiB
   disk. fc-scaleset defaults to 2 vCPUs, 8 GiB and 40 GiB per job.
 
@@ -203,6 +204,16 @@ runner. That checks the tools against the manifest, DNS and HTTPS,
 `docker run`, apt, the environment, the hostname from the kernel, that the
 root file system was grown to the disk size, and that no systemd unit failed.
 
+The smoke test doesn't reach `fc-runner`'s job path, which has a test of its
+own that needs neither KVM nor a JIT config:
+[images/ubuntu/tests/fc-runner-test.sh](images/ubuntu/tests/fc-runner-test.sh)
+runs `fc-runner` in a throwaway container with a fake metadata service and
+runner, and checks its console lines:
+
+```sh
+docker run --rm --privileged -v "$PWD:/src:ro" ubuntu:24.04 /src/images/ubuntu/tests/fc-runner-test.sh
+```
+
 Use a local build without pushing it (`run.sh --image output/ubuntu-24.04`, or
 fc-scaleset's `--image output/ubuntu-24.04`), or push it to your own registry:
 
@@ -220,6 +231,7 @@ KVM), and pushes the ones that pass to GHCR. It runs on pushes to `main` that
 touch the images or the scripts, weekly for security updates and runner
 releases, and by hand. Pull requests build and test without pushing. The job
 summary lists the kernel, runner and Docker versions and the pushed digest.
+Its `fc-runner` job runs `fc-runner-test.sh`.
 [lint.yml](.github/workflows/lint.yml) runs shellcheck and actionlint.
 
 The first push creates the GHCR packages as private. Make them public in the
@@ -233,7 +245,9 @@ package settings, or log in on each host with a token that can read them.
   runner is more than 21 days behind
   ([images/ubuntu/check-runner-version.sh](images/ubuntu/check-runner-version.sh)).
 - Firecracker: `FIRECRACKER_VERSION` in [versions.env](versions.env), also
-  Renovate. It sets the guest config the kernel starts from and the
+  Renovate, and `FIRECRACKER_SHA256` next to it, by hand: the release
+  tarball's SHA-256, which `./build.sh firecracker` checks the download
+  against. The version sets the guest config the kernel starts from and the
   firecracker that `run.sh` tests with. fc-scaleset pins the host's own
   firecracker; keep the two on the same release when you can.
 - Kernel: `KERNEL_VERSION` in [versions.env](versions.env), by hand: take the
