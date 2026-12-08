@@ -18,7 +18,7 @@ fc_runner=$(realpath "${1:-$(dirname "$0")/../files/fc-runner}")
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends curl jq python3 iproute2 >/dev/null
+apt-get install -y -qq --no-install-recommends curl jq python3 iproute2 ca-certificates openssl >/dev/null
 
 # What fc-runner uses in the guest: the runner user and the runner, the smoke
 # test, the console and the metadata service. The fake runner notes how it was
@@ -30,6 +30,7 @@ cat >/home/runner/actions-runner/run.sh <<'EOF'
 {
   echo "jitconfig=${ACTIONS_RUNNER_INPUT_JITCONFIG:-}"
   echo "user=$(id -un)"
+  echo "node_ca=${NODE_EXTRA_CA_CERTS:-}"
   echo "metadata=$(cat /tmp/mmds.json)"
 } >/tmp/runner.started
 echo "√ Connected to GitHub"
@@ -121,7 +122,48 @@ check "\"listening\" follows the runner's first \"Listening for Jobs\"" "fc-runn
   "$(awk 'found { print; exit } /Listening for Jobs/ { found = 1 }' /dev/console)"
 check "a last line without a newline stays a line of its own" yes \
   "$(grep -qx 'a last line without a newline' /dev/console && echo yes || echo no)"
-check "the runner gets the JIT config, as the runner user" 'jitconfig=abc user=runner metadata={"runner": {"jitconfig": "abc"}}' "$started"
+check "the runner gets the JIT config, as the runner user" 'jitconfig=abc user=runner node_ca= metadata={"runner": {"jitconfig": "abc"}}' "$started"
+
+echo "-- a job for a GitHub with a private CA"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout /dev/null \
+  -subj /CN=fc-runner-test-ca -days 1 2>/dev/null >/tmp/ca.pem
+metadata=$(jq -cn --rawfile ca /tmp/ca.pem '{runner: {jitconfig: "abc", caCerts: $ca}}')
+run_case "$metadata" listen
+check "exits with the runner's status" 0 "$status"
+check "console lines" "trusting the CA certificates in the metadata|starting the runner|listening|the runner exited with status 0" "$lines"
+check "the CA is in the system's store" yes \
+  "$(grep -qF "$(sed -n 2p /tmp/ca.pem)" /etc/ssl/certs/ca-certificates.crt && echo yes || echo no)"
+check "the runner gets NODE_EXTRA_CA_CERTS" "node_ca=/usr/local/share/fc-scaleset/ca-certs.pem" \
+  "$(grep -o 'node_ca=[^ ]*' /tmp/runner.started)"
+
+echo "-- two CA certificates"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout /tmp/key.pem \
+  -subj /CN=fc-runner-test-ca-2 -days 1 2>/dev/null >/tmp/ca2.pem
+metadata=$(jq -cn --rawfile a /tmp/ca.pem --rawfile b /tmp/ca2.pem '{runner: {jitconfig: "abc", caCerts: ($a + "\n" + $b)}}')
+rm -f /usr/local/share/ca-certificates/fc-scaleset*
+run_case "$metadata" listen
+check "exits with the runner's status" 0 "$status"
+# Each one by hash in /etc/ssl/certs, as clients that use the directory
+# look them up.
+for ca in /tmp/ca.pem /tmp/ca2.pem; do
+  check "$(openssl x509 -noout -subject -in "$ca") is linked by hash" yes \
+    "$([[ -e /etc/ssl/certs/$(openssl x509 -noout -hash -in "$ca").0 ]] && echo yes || echo no)"
+done
+check "the bundle for Node.js has both" 2 "$(grep -c 'BEGIN CERTIFICATE' /usr/local/share/fc-scaleset/ca-certs.pem)"
+
+# Each of these must stop fc-runner before the runner starts.
+bad_ca() { # description caCerts
+  run_case "$(jq -cn --arg ca "$2" '{runner: {jitconfig: "abc", caCerts: $ca}}')" listen
+  check "$1: exits without starting the runner" "1 never" "$status $started"
+  check "$1: console lines" "runner.caCerts isn't PEM certificates of at most 16 KiB" "$lines"
+}
+echo "-- caCerts that aren't only certificates"
+bad_ca "a block that isn't base64" $'-----BEGIN CERTIFICATE-----\nnot base64\n-----END CERTIFICATE-----'
+bad_ca "a malformed header" "$(sed 's/BEGIN CERTIFICATE/BEGIN CERTIFICATES/' /tmp/ca.pem)"
+bad_ca "a certificate and its private key" "$(cat /tmp/ca2.pem /tmp/key.pem)"
+bad_ca "text before a certificate" "$(printf 'note\n'; cat /tmp/ca.pem)"
+bad_ca "a block that doesn't parse" $'-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----'
+bad_ca "an unfinished block" "$(head -n 3 /tmp/ca.pem)"
 
 echo "-- a job whose runner fails"
 run_case '{"runner": {"jitconfig": "abc"}}' fail

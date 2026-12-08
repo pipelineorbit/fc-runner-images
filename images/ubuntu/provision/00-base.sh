@@ -31,7 +31,7 @@ apt_purge unattended-upgrades needrestart
 log "installing base packages"
 apt_install \
   git git-lfs curl wget jq zip unzip tar zstd xz-utils rsync openssh-client \
-  ca-certificates gnupg build-essential pkg-config python3 python3-venv python3-pip
+  ca-certificates openssl gnupg build-essential pkg-config python3 python3-venv python3-pip
 
 log "setting the locale to C.UTF-8"
 echo 'LANG=C.UTF-8' >/etc/default/locale

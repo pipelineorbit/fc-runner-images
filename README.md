@@ -121,37 +121,21 @@ address itself). Use fc-scaleset for anything long-running.
 
 ## Boot contract
 
-What a host has to do to run an image. fc-scaleset and `run.sh` both do this;
-change it only together with them.
+What a host has to do to run an image, and what the image does in return,
+is fc-scaleset's runner contract:
+[Runner images](https://pipelineorbit.github.io/fc-scaleset/design/09-runner-images)
+defines it, and both fc-scaleset and `run.sh` follow it. In short:
 
-- **Kernel and disk**: boot `vmlinux` with `rootfs.ext4` as the root drive
-  (`/dev/vda`, read-write). Give each microVM its own copy; the image is
-  never modified in place. Grow the copy to the disk size you want before
-  booting (`truncate -s`, `e2fsck -f -p`, `resize2fs`): the guest doesn't
-  grow its file system.
-- **Kernel command line**:
-  `console=ttyS0 reboot=k panic=1 pci=off ip=<guest>::<gateway>:<netmask>:<hostname>:eth0:off:<dns1>[:<dns2>]`.
-  `ip=` is the guest's whole network configuration, hostname and DNS servers
-  included. With `reboot=k`, the guest's reboot when it's done makes
-  Firecracker exit.
-- **Network**: one interface, `eth0`, on a tap device whose host end is the
-  gateway. The guest needs outbound internet access (GitHub, package
-  registries), normally through NAT on the host.
-- **Metadata**: MMDS version 2 on `eth0`, holding a JSON object, at boot:
-  - `{"runner": {"jitconfig": "<encoded JIT config>"}}` runs one job with
-    that config. The guest blocks the metadata address before the runner
-    starts; a host that can should also replace the metadata (with `{}`)
-    once the runner is listening, since a job with sudo can lift the block.
-  - `{"smoke": true}` runs the smoke test instead.
-- **Entropy**: a virtio-rng device, so the guest doesn't wait for entropy at
-  boot.
-- **Console**: the serial console (Firecracker's standard output) carries
-  `fc-runner`'s output, journal warnings and these lines:
-  - `fc-runner: listening`, once the runner is listening for jobs
-  - `fc-runner: the runner exited with status <n>`
-  - `fc-runner: smoke test PASS` or `fc-runner: smoke test FAIL`
-- **Size**: the smoke test passes with 2 vCPUs, 4 GiB of memory and a 20 GiB
-  disk. fc-scaleset defaults to 2 vCPUs, 8 GiB and 40 GiB per job.
+- boot `vmlinux` with a copy of `rootfs.ext4`, grown to the disk size, as
+  the root drive, and `ip=` on the kernel command line for the network;
+- one interface, `eth0`, on a tap device, with internet access through NAT;
+- MMDS version 2 holding `{"runner": {"jitconfig": ..., "caCerts": ...}}`,
+  or `{"smoke": true}`, replaced with `{}` once the runner is listening;
+- read the console for `fc-runner: listening`,
+  `fc-runner: the runner exited with status <n>` and the smoke test's result.
+
+The smoke test passes with 2 vCPUs, 4 GiB of memory and a 20 GiB disk.
+Change the contract there first, and these images and `run.sh` with it.
 
 ## The artifact
 
