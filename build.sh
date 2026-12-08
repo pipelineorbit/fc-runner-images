@@ -32,6 +32,7 @@ OUTPUT=$(cd "$OUTPUT" && pwd)
 ARTIFACT_TYPE=application/vnd.pipelineorbit.firecracker.image.v1
 KERNEL_MEDIA_TYPE=application/vnd.pipelineorbit.firecracker.kernel.v1+zstd
 ROOTFS_MEDIA_TYPE=application/vnd.pipelineorbit.firecracker.rootfs.ext4.v1+zstd
+UNCOMPRESSED_SIZE_ANNOTATION=vnd.pipelineorbit.firecracker.uncompressed-size
 INFO_MEDIA_TYPE=application/vnd.pipelineorbit.firecracker.image-info.v1+json
 
 # The guest is x86_64; the arm64 parts of the scripts are not used yet.
@@ -162,7 +163,7 @@ push() {
   shift 2
   (($# > 0)) || die "give at least one tag"
   dir=$(ubuntu_dir "$version")
-  for f in vmlinux.zst rootfs.ext4.zst image.json; do
+  for f in vmlinux rootfs.ext4 vmlinux.zst rootfs.ext4.zst image.json; do
     [[ -f $dir/$f ]] || die "$dir/$f is missing: run ./build.sh package $version"
   done
   source=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-pipelineorbit/fc-runner-images}
@@ -181,13 +182,32 @@ push() {
   log "pushing $dir to $repository:$tags"
   (
     cd "$dir"
+    # The manifest's annotations, and each compressed layer's uncompressed
+    # size in bytes, which hosts check before they pull and while they
+    # decompress (the "uncompressed-size" annotation in the README).
+    jq -n \
+      --arg source "$source" \
+      --arg revision "$IMAGE_COMMIT" \
+      --arg version "$(jq -r .version image.json)" \
+      --arg created "$created" \
+      --arg description "Firecracker guest image for GitHub Actions runners: Ubuntu $version, kernel $(jq -r .kernel_version image.json), runner $(jq -r '.tools["actions-runner"]' image.json)" \
+      --arg kernel_size "$(wc -c <vmlinux | tr -d ' ')" \
+      --arg rootfs_size "$(wc -c <rootfs.ext4 | tr -d ' ')" \
+      --arg size_key "$UNCOMPRESSED_SIZE_ANNOTATION" \
+      '{
+        "$manifest": {
+          "org.opencontainers.image.source": $source,
+          "org.opencontainers.image.revision": $revision,
+          "org.opencontainers.image.version": $version,
+          "org.opencontainers.image.created": $created,
+          "org.opencontainers.image.description": $description
+        },
+        "vmlinux.zst": {($size_key): $kernel_size},
+        "rootfs.ext4.zst": {($size_key): $rootfs_size}
+      }' >annotations.json
     oras push ${plain_http[@]+"${plain_http[@]}"} "$repository:$tags" \
       --artifact-type "$ARTIFACT_TYPE" \
-      --annotation "org.opencontainers.image.source=$source" \
-      --annotation "org.opencontainers.image.revision=$IMAGE_COMMIT" \
-      --annotation "org.opencontainers.image.version=$(jq -r .version image.json)" \
-      --annotation "org.opencontainers.image.created=$created" \
-      --annotation "org.opencontainers.image.description=Firecracker guest image for GitHub Actions runners: Ubuntu $version, kernel $(jq -r .kernel_version image.json), runner $(jq -r '.tools["actions-runner"]' image.json)" \
+      --annotation-file annotations.json \
       --format json \
       "vmlinux.zst:$KERNEL_MEDIA_TYPE" \
       "rootfs.ext4.zst:$ROOTFS_MEDIA_TYPE" \

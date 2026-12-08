@@ -171,6 +171,15 @@ tagged with its version (`YYYYMMDD.<run number>`) and `latest`:
 description). fc-scaleset pulls these media types; don't change them without
 changing it.
 
+The kernel and root file system layers each declare their size uncompressed,
+in bytes as a decimal string, in the annotation
+`vnd.pipelineorbit.firecracker.uncompressed-size`. A host sets that much disk
+aside before it pulls, and stops a layer that decompresses to more, so a
+broken or hostile image can't fill its disk. fc-scaleset's
+[runner images](https://pipelineorbit.github.io/fc-scaleset/design/09-runner-images#the-artifact)
+page describes the artifact, and the contract an image of your own has to
+meet.
+
 Pin a digest (`...ubuntu-24.04@sha256:...`) to control when hosts change images.
 
 ## Build locally
