@@ -96,10 +96,15 @@ if [[ -n $jitconfig ]]; then
       log "runner.caCerts isn't PEM certificates of at most 16 KiB"
       exit 1
     fi
-    ca_file=/usr/local/share/ca-certificates/fc-scaleset.crt
-    printf '%s\n' "$ca_certs" >"$ca_file"
+    # One certificate per file, as update-ca-certificates needs to link
+    # each into /etc/ssl/certs by hash, and all of them in a bundle for
+    # Node.js.
+    bundle=/usr/local/share/fc-scaleset/ca-certs.pem
+    install -d -m 0755 "$(dirname "$bundle")"
+    printf '%s\n' "$ca_certs" >"$bundle"
+    awk '/-----BEGIN CERTIFICATE-----/ { n++ } n { print > ("/usr/local/share/ca-certificates/fc-scaleset-" n ".crt") }' "$bundle"
     update-ca-certificates >/dev/null 2>&1
-    runner_env+=("NODE_EXTRA_CA_CERTS=$ca_file")
+    runner_env+=("NODE_EXTRA_CA_CERTS=$bundle")
     log "trusting the CA certificates in the metadata"
   fi
   unset metadata

@@ -133,15 +133,23 @@ check "exits with the runner's status" 0 "$status"
 check "console lines" "trusting the CA certificates in the metadata|starting the runner|listening|the runner exited with status 0" "$lines"
 check "the CA is in the system's store" yes \
   "$(grep -qF "$(sed -n 2p /tmp/ca.pem)" /etc/ssl/certs/ca-certificates.crt && echo yes || echo no)"
-check "the runner gets NODE_EXTRA_CA_CERTS" "node_ca=/usr/local/share/ca-certificates/fc-scaleset.crt" \
+check "the runner gets NODE_EXTRA_CA_CERTS" "node_ca=/usr/local/share/fc-scaleset/ca-certs.pem" \
   "$(grep -o 'node_ca=[^ ]*' /tmp/runner.started)"
 
 echo "-- two CA certificates"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout /tmp/key.pem \
   -subj /CN=fc-runner-test-ca-2 -days 1 2>/dev/null >/tmp/ca2.pem
 metadata=$(jq -cn --rawfile a /tmp/ca.pem --rawfile b /tmp/ca2.pem '{runner: {jitconfig: "abc", caCerts: ($a + "\n" + $b)}}')
+rm -f /usr/local/share/ca-certificates/fc-scaleset*
 run_case "$metadata" listen
 check "exits with the runner's status" 0 "$status"
+# Each one by hash in /etc/ssl/certs, as clients that use the directory
+# look them up.
+for ca in /tmp/ca.pem /tmp/ca2.pem; do
+  check "$(openssl x509 -noout -subject -in "$ca") is linked by hash" yes \
+    "$([[ -e /etc/ssl/certs/$(openssl x509 -noout -hash -in "$ca").0 ]] && echo yes || echo no)"
+done
+check "the bundle for Node.js has both" 2 "$(grep -c 'BEGIN CERTIFICATE' /usr/local/share/fc-scaleset/ca-certs.pem)"
 
 # Each of these must stop fc-runner before the runner starts.
 bad_ca() { # description caCerts
