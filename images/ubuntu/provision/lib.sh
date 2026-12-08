@@ -54,6 +54,26 @@ download() {
   retry curl -fsSL --connect-timeout 20 -o "$2" "$1"
 }
 
+# github_api <path> <file>: a GitHub REST API call, authenticated with the
+# build's github_token secret when there is one. Unauthenticated calls share a
+# small hourly limit per address, which CI runners use up. The token goes in a
+# header file, not on curl's command line, where ps would show it.
+github_api() {
+  local url="https://api.github.com/$1" secret=/run/secrets/github_token headers
+  if [[ ! -s $secret ]]; then
+    download "$url" "$2"
+    return
+  fi
+  headers=$(mktemp)
+  chmod 0600 "$headers"
+  printf 'Authorization: Bearer %s\n' "$(<"$secret")" >"$headers"
+  retry curl -fsSL --connect-timeout 20 -H "@$headers" -o "$2" "$url" || {
+    rm -f "$headers"
+    return 1
+  }
+  rm -f "$headers"
+}
+
 # verify_sha256 <file> <expected sha256>
 verify_sha256() {
   local actual

@@ -23,7 +23,7 @@ else
   log "installing runner $RUNNER_VERSION"
   tmp=$(mktemp -d)
   # GitHub records a SHA-256 digest for every release asset.
-  download "https://api.github.com/repos/actions/runner/releases/tags/v$RUNNER_VERSION" "$tmp/release.json"
+  github_api "repos/actions/runner/releases/tags/v$RUNNER_VERSION" "$tmp/release.json"
   digest=$(jq -r --arg name "$tarball" '.assets[] | select(.name == $name) | .digest // empty' "$tmp/release.json")
   [[ $digest == sha256:* ]] || die "the v$RUNNER_VERSION release has no SHA-256 digest for $tarball"
   download "$release/$tarball" "$tmp/$tarball"

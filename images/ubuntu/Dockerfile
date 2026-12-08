@@ -11,7 +11,10 @@ ARG IMAGE_COMMIT=unknown
 ARG ARCH=x86_64
 
 COPY . /usr/local/src/fc-image
-RUN for script in /usr/local/src/fc-image/provision/[0-9]*.sh; do \
+# github_token, if build.sh is given one, authenticates GitHub API calls, which
+# are rate-limited per address without it. As a secret it's never in a layer.
+RUN --mount=type=secret,id=github_token,required=false \
+    for script in /usr/local/src/fc-image/provision/[0-9]*.sh; do \
       "$script" || exit 1; \
     done \
     && rm -rf /usr/local/src/fc-image
