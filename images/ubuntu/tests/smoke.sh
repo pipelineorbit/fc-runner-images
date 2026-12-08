@@ -91,8 +91,20 @@ dns_from_kernel() {
     getent hosts github.com
 }
 
+# Any HTTP answer means DNS, routing, NAT and TLS all work, which is what this
+# checks. api.github.com answers unauthenticated requests from a shared address
+# (a CI runner's, say) with 403 or 429 once its rate limit is used up, so those
+# count too; curl fails without a status for network and TLS errors.
 github_reachable() {
-  curl -fsS --max-time 20 -o /dev/null https://api.github.com/zen
+  local status
+  status=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' https://api.github.com/zen) || return 1
+  case $status in
+    200 | 403 | 429) ;;
+    *)
+      echo "api.github.com answered HTTP $status"
+      return 1
+      ;;
+  esac
 }
 
 runner_config_help() {
